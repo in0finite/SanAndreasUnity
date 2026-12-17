@@ -166,13 +166,16 @@ namespace SanAndreasUnity.Importing.Archive
         {
             using (var stream = ReadFile(name))
             {
-                var section = Section<SectionData>.ReadData(stream) as TSection;
-                if (section == null)
+                while (stream.Position + 12 <= stream.Length)
                 {
-                    throw new ArgumentException(string.Format("File \"{0}\" is not a {1}!", name, typeof(TSection).Name), "name");
+                    var section = Section<SectionData>.ReadData(stream) as TSection;
+                    if (section != null)
+                    {
+                        return section;
+                    }
                 }
 
-                return section;
+                throw new ArgumentException(string.Format("File \"{0}\" is not a {1}!", name, typeof(TSection).Name), "name");
             }
         }
     }

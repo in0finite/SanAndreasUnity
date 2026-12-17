@@ -104,23 +104,72 @@ namespace SanAndreasUnity.Importing.Conversion
             return data;
         }
 
-        private static byte[] ConvertBGRToRGB(byte[] data)
+        private static byte[] ConvertBGRAToRGBA(byte[] data, bool forceOpaqueAlpha)
         {
-            for (var i = 0; i < data.Length; i += 4)
+            var dest = new byte[data.Length];
+            for (var i = 0; i + 3 < data.Length; i += 4)
             {
-                var t = data[i];
-                data[i] = data[i + 2];
-                data[i + 2] = t;
+                dest[i] = data[i + 2];
+                dest[i + 1] = data[i + 1];
+                dest[i + 2] = data[i];
+                dest[i + 3] = forceOpaqueAlpha ? (byte)0xff : data[i + 3];
             }
 
-            return data;
+            return dest;
+        }
+
+        private static byte[] ConvertBGR24ToRGB24(byte[] data)
+        {
+            var dest = new byte[data.Length];
+            for (var i = 0; i + 2 < data.Length; i += 3)
+            {
+                dest[i] = data[i + 2];
+                dest[i + 1] = data[i + 1];
+                dest[i + 2] = data[i];
+            }
+
+            return dest;
+        }
+
+        private static byte[] ConvertPalettedToRGBA32(byte[] data, byte[] palette, int width, int height, bool hasAlpha)
+        {
+            int pixelCount = width * height;
+            var dest = new byte[pixelCount * 4];
+            bool packed4Bit = data.Length < pixelCount;
+
+            for (var i = 0; i < pixelCount; ++i)
+            {
+                int index;
+                if (packed4Bit)
+                {
+                    int byteIndex = i >> 1;
+                    if (byteIndex >= data.Length) break;
+                    index = (i & 1) == 0 ? (data[byteIndex] & 0x0f) : ((data[byteIndex] >> 4) & 0x0f);
+                }
+                else
+                {
+                    if (i >= data.Length) break;
+                    index = data[i];
+                }
+
+                int palOffset = index * 4;
+                int dstOffset = i * 4;
+                if (palOffset + 3 >= palette.Length) continue;
+
+                dest[dstOffset] = palette[palOffset];
+                dest[dstOffset + 1] = palette[palOffset + 1];
+                dest[dstOffset + 2] = palette[palOffset + 2];
+                dest[dstOffset + 3] = hasAlpha ? palette[palOffset + 3] : (byte)0xff;
+            }
+
+            return dest;
         }
 
         private static readonly byte[] _sR5G5B5Lookup = Enumerable.Range(0, 0x20)
             .Select(x => (byte)Math.Round(((double)x / 0x1f) * 0xff))
             .ToArray();
 
-        private static byte[] ConvertA1R5G5B5ToARGB32(byte[] data)
+        private static byte[] ConvertA1R5G5B5ToARGB32(byte[] data, bool forceOpaqueAlpha = false)
         {
             var dest = new byte[data.Length << 1];
 
@@ -129,10 +178,10 @@ namespace SanAndreasUnity.Importing.Conversion
                 var val = data[i] | (data[i + 1] << 8);
                 var d = i << 1;
 
-                dest[d + 0] = (byte)((val & 1) == 1 ? 0xff : 0);
-                dest[d + 1] = _sR5G5B5Lookup[(val >> 1) & 0x1f];
-                dest[d + 2] = _sR5G5B5Lookup[(val >> 6) & 0x1f];
-                dest[d + 3] = _sR5G5B5Lookup[(val >> 11) & 0x1f];
+                dest[d + 0] = forceOpaqueAlpha || ((val >> 15) & 1) != 0 ? (byte)0xff : (byte)0;
+                dest[d + 1] = _sR5G5B5Lookup[(val >> 10) & 0x1f];
+                dest[d + 2] = _sR5G5B5Lookup[(val >> 5) & 0x1f];
+                dest[d + 3] = _sR5G5B5Lookup[val & 0x1f];
             }
 
             return dest;
@@ -145,48 +194,82 @@ namespace SanAndreasUnity.Importing.Conversion
             var loadMips = (src.Format & RasterFormat.ExtMipMap) == RasterFormat.ExtMipMap;
             var autoMips = (src.Format & RasterFormat.ExtAutoMipMap) == RasterFormat.ExtAutoMipMap;
 
-            switch (src.Format & RasterFormat.NoExt)
+            var data = src.ImageData;
+
+            if (src.Compression != CompressionMode.None)
             {
-                case RasterFormat.BGRA8:
-                case RasterFormat.BGR8:
-                    format = TextureFormat.RGBA32;
-                    break;
+                switch (src.Compression)
+                {
+                    case CompressionMode.DXT1:
+                        format = TextureFormat.DXT1;
+                        break;
 
-                case RasterFormat.LUM8:
-                    format = TextureFormat.Alpha8;
-                    break;
+                    case CompressionMode.DXT3:
+                        format = TextureFormat.DXT5;
+                        data = ConvertDXT3ToDXT5((byte[])data.Clone());
+                        break;
 
-                case RasterFormat.R4G4B4A4:
-                    format = TextureFormat.RGBA4444;
-                    break;
+                    case CompressionMode.DXT5:
+                        format = TextureFormat.DXT5;
+                        break;
 
-                case RasterFormat.A1R5G5B5:
-                    format = TextureFormat.ARGB32;
-                    break;
-
-                case RasterFormat.R5G6B5:
-                    format = TextureFormat.RGB565;
-                    break;
-
-                default:
-                    throw new NotImplementedException(string.Format("RasterFormat.{0}", src.Format & RasterFormat.NoExt));
+                    default:
+                        throw new NotImplementedException(string.Format("CompressionMode.{0}", src.Compression));
+                }
             }
-
-            switch (src.Compression)
+            else if (src.Palette != null)
             {
-                case CompressionMode.None:
-                    break;
+                format = TextureFormat.RGBA32;
+                bool hasAlpha = src.Alpha || (src.Format & RasterFormat.NoExt) == RasterFormat.BGRA8;
+                data = ConvertPalettedToRGBA32(data, src.Palette, src.Width, src.Height, hasAlpha);
+            }
+            else
+            {
+                switch (src.Format & RasterFormat.NoExt)
+                {
+                    case RasterFormat.BGRA8:
+                        format = TextureFormat.RGBA32;
+                        data = ConvertBGRAToRGBA(data, false);
+                        break;
 
-                case CompressionMode.DXT1:
-                    format = TextureFormat.DXT1;
-                    break;
+                    case RasterFormat.BGR8:
+                        if (src.BPP == 3 || data.Length == src.Width * src.Height * 3)
+                        {
+                            format = TextureFormat.RGB24;
+                            data = ConvertBGR24ToRGB24(data);
+                        }
+                        else
+                        {
+                            format = TextureFormat.RGBA32;
+                            data = ConvertBGRAToRGBA(data, true);
+                        }
+                        break;
 
-                case CompressionMode.DXT3:
-                    format = TextureFormat.DXT5;
-                    break;
+                    case RasterFormat.LUM8:
+                        format = TextureFormat.Alpha8;
+                        break;
 
-                default:
-                    throw new NotImplementedException(string.Format("CompressionMode.{0}", src.Compression));
+                    case RasterFormat.R4G4B4A4:
+                        format = TextureFormat.RGBA4444;
+                        break;
+
+                    case RasterFormat.A1R5G5B5:
+                        format = TextureFormat.ARGB32;
+                        data = ConvertA1R5G5B5ToARGB32(data, false);
+                        break;
+
+                    case RasterFormat.R5G5B5:
+                        format = TextureFormat.ARGB32;
+                        data = ConvertA1R5G5B5ToARGB32(data, true);
+                        break;
+
+                    case RasterFormat.R5G6B5:
+                        format = TextureFormat.RGB565;
+                        break;
+
+                    default:
+                        throw new NotImplementedException(string.Format("RasterFormat.{0}", src.Format & RasterFormat.NoExt));
+                }
             }
 
             var tex = new Texture2D(src.Width, src.Height, format, false /*loadMips*/);
@@ -208,23 +291,6 @@ namespace SanAndreasUnity.Importing.Conversion
                 case Filter.LinearMipLinear:
                 case Filter.Unknown:
                     tex.filterMode = FilterMode.Trilinear;
-                    break;
-            }
-
-            var data = src.ImageData;
-
-            switch (src.Format & RasterFormat.NoExt)
-            {
-                case RasterFormat.BGR8:
-                case RasterFormat.BGRA8:
-                    data = ConvertBGRToRGB(data);
-                    break;
-            }
-
-            switch (src.Compression)
-            {
-                case CompressionMode.DXT3:
-                    data = ConvertDXT3ToDXT5(data);
                     break;
             }
 
@@ -262,6 +328,10 @@ namespace SanAndreasUnity.Importing.Conversion
 			UnityEngine.Profiling.Profiler.BeginSample ("TextureDictionary.Load");
 
             var txd = new TextureDictionary(DontLoadTextures ? null : ArchiveManager.ReadFile<RenderWareStream.TextureDictionary>(name + ".txd"));
+            if (_sParents.TryGetValue(name, out string parentName))
+            {
+                txd.ParentName = parentName;
+            }
 			s_asyncLoader.OnObjectFinishedLoading(name, txd, true);
 
 			UnityEngine.Profiling.Profiler.EndSample ();
@@ -290,6 +360,10 @@ namespace SanAndreasUnity.Importing.Conversion
 				callbackSuccess = (RenderWareStream.TextureDictionary td) => {
 					UnityEngine.Profiling.Profiler.BeginSample ("TextureDictionary()");
 					loadedTxd = new TextureDictionary (td);
+					if (_sParents.TryGetValue(name, out string parentName))
+					{
+						loadedTxd.ParentName = parentName;
+					}
 					UnityEngine.Profiling.Profiler.EndSample ();
 
 				},
@@ -302,8 +376,12 @@ namespace SanAndreasUnity.Importing.Conversion
 
         public static void AddParent(string dictName, string parentName)
         {
+            if (string.IsNullOrEmpty(dictName) || string.IsNullOrEmpty(parentName)) return;
+
             dictName = dictName.ToLower();
             parentName = parentName.ToLower();
+
+            if (dictName == parentName) return;
 
             if (_sParents.ContainsKey(dictName)) return;
 
@@ -342,15 +420,44 @@ namespace SanAndreasUnity.Importing.Conversion
             }
         }
 
+        private const int MaxParentDepth = 8;
+
         private readonly Dictionary<string, Texture> _diffuse;
         private readonly Dictionary<string, Texture> _alpha;
         private TextureDictionary _parent;
+        private string _parentName;
+        private bool _attemptedLoadParent;
 
-        public string ParentName { get; set; }
+        public string ParentName
+        {
+            get { return _parentName; }
+            set
+            {
+                if (_parentName == value) return;
+                _parentName = value;
+                _parent = null;
+                _attemptedLoadParent = false;
+            }
+        }
 
         public TextureDictionary Parent
         {
-            get { return _parent ?? (_parent = Load(ParentName)); }
+            get
+            {
+                if (_parent != null || _attemptedLoadParent)
+                {
+                    return _parent;
+                }
+
+                _attemptedLoadParent = true;
+
+                if (!string.IsNullOrEmpty(_parentName) && ArchiveManager.FileExists(_parentName + ".txd"))
+                {
+                    _parent = Load(_parentName);
+                }
+
+                return _parent;
+            }
         }
 
         public IEnumerable<string> DiffuseNames
@@ -375,7 +482,7 @@ namespace SanAndreasUnity.Importing.Conversion
             {
                 var tex = new Texture(native);
 
-                if (tex.IsDiffuse)
+                if (tex.IsDiffuse && !_diffuse.ContainsKey(tex.DiffuseName))
                 {
                     _diffuse.Add(tex.DiffuseName, tex);
                 }
@@ -396,9 +503,15 @@ namespace SanAndreasUnity.Importing.Conversion
 
         public TextureNative GetDiffuseNative(string name)
         {
+            return GetDiffuseNative(name, 0);
+        }
+
+        private TextureNative GetDiffuseNative(string name, int depth)
+        {
             if (!_diffuse.ContainsKey(name))
             {
-                return ParentName != null ? Parent.GetDiffuseNative(name) : null;
+                if (depth >= MaxParentDepth) return null;
+                return Parent != null ? Parent.GetDiffuseNative(name, depth + 1) : null;
             }
 
             return _diffuse[name].Native;
@@ -411,12 +524,18 @@ namespace SanAndreasUnity.Importing.Conversion
 
         public LoadedTexture GetDiffuse(string name, TextureLoadParams textureLoadParams)
         {
+            return GetDiffuse(name, textureLoadParams, 0);
+        }
+
+        private LoadedTexture GetDiffuse(string name, TextureLoadParams textureLoadParams, int depth)
+        {
             if (DontLoadTextures)
                 return new LoadedTexture(DummyTexture, false);
 
             if (!_diffuse.ContainsKey(name))
             {
-                return ParentName != null ? Parent.GetDiffuse(name, textureLoadParams) : null;
+                if (depth >= MaxParentDepth) return null;
+                return Parent != null ? Parent.GetDiffuse(name, textureLoadParams, depth + 1) : null;
             }
 
             return _diffuse[name].GetConverted(textureLoadParams);
@@ -424,12 +543,18 @@ namespace SanAndreasUnity.Importing.Conversion
 
         public LoadedTexture GetAlpha(string name, TextureLoadParams textureLoadParams)
         {
+            return GetAlpha(name, textureLoadParams, 0);
+        }
+
+        private LoadedTexture GetAlpha(string name, TextureLoadParams textureLoadParams, int depth)
+        {
             if (DontLoadTextures)
                 return new LoadedTexture(DummyTexture, false);
 
             if (!_alpha.ContainsKey(name))
             {
-                return ParentName != null ? Parent.GetAlpha(name, textureLoadParams) : null;
+                if (depth >= MaxParentDepth) return null;
+                return Parent != null ? Parent.GetAlpha(name, textureLoadParams, depth + 1) : null;
             }
 
             return _alpha[name].GetConverted(textureLoadParams);

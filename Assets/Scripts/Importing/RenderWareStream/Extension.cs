@@ -14,7 +14,7 @@ namespace SanAndreasUnity.Importing.RenderWareStream
             : base(header, stream)
         {
             var sections = new List<SectionData>();
-            while (stream.Position < stream.Length)
+            while (stream.Position + 12 <= stream.Length)
             {
                 sections.Add(ReadSection<SectionData>(header.GetParent()));
             }

@@ -162,9 +162,11 @@ namespace SanAndreasUnity.Importing.RenderWareStream
         {
             Header = SectionHeader.Read(stream, parent);
 
-            var end = stream.Position + Header.Size;
+            var remaining = Math.Max(0L, stream.Length - stream.Position);
+            var size = (long)Math.Min((ulong)Header.Size, (ulong)remaining);
+            var end = stream.Position + size;
 
-            Data = SectionData.Read<TData>(Header, new FrameStream(stream, stream.Position, Header.Size));
+            Data = SectionData.Read<TData>(Header, new FrameStream(stream, stream.Position, size));
 
             stream.Seek(end, SeekOrigin.Begin);
         }
