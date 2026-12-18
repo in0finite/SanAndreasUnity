@@ -27,7 +27,8 @@ namespace SanAndreasUnity.Importing.RenderWareStream
     {
         None = 0,
         DXT1 = 1,
-        DXT3 = 3
+        DXT3 = 3,
+        DXT5 = 5
     }
 
     [Flags]

@@ -21,6 +21,13 @@ namespace SanAndreasUnity.Importing.RenderWareStream
                 FaceIndices[i] = (Int32)reader.ReadUInt32();
             }
         }
+
+        public MaterialSplit(UInt32 materialIndex, Int32[] faceIndices)
+        {
+            MaterialIndex = materialIndex;
+            FaceIndices = faceIndices;
+            VertexCount = (UInt32)faceIndices.Length;
+        }
     }
 
     [SectionType(1294)]

@@ -27,8 +27,11 @@ namespace SanAndreasUnity.Importing.RenderWareStream
             var reader = new BinaryReader(new MemoryStream(data.Value));
 
             AtomicCount = reader.ReadUInt32();
-            LightCount = reader.ReadUInt32();
-            CameraCount = reader.ReadUInt32();
+            if (data.Value.Length >= 12)
+            {
+                LightCount = reader.ReadUInt32();
+                CameraCount = reader.ReadUInt32();
+            }
 
             FrameList = ReadSection<FrameList>(); // Frame List
             GeometryList = ReadSection<GeometryList>(); // Geometry List
@@ -40,15 +43,16 @@ namespace SanAndreasUnity.Importing.RenderWareStream
                 Atomics[i] = ReadSection<Atomic>(); // Atomic
             }
 
-            var section = ReadSection<SectionData>();
-            var extension = section as Extension;
-
-            if (extension != null)
+            while (stream.Position + 12 <= stream.Length)
             {
-                var collision = extension.FirstOrDefault<CollisionModel>();
-                if (collision != null)
+                var section = ReadSection<SectionData>();
+                if (section is Extension extension)
                 {
-                    Collision = collision.Collision;
+                    var collision = extension.FirstOrDefault<CollisionModel>();
+                    if (collision != null)
+                    {
+                        Collision = collision.Collision;
+                    }
                 }
             }
         }

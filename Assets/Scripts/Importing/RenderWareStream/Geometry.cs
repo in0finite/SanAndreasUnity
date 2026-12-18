@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 
 namespace SanAndreasUnity.Importing.RenderWareStream
@@ -70,6 +71,7 @@ namespace SanAndreasUnity.Importing.RenderWareStream
         public readonly UnityEngine.Vector3[] Normals;
 
         public readonly Material[] Materials;
+        public readonly bool IsTriangleStrip;
         public readonly MaterialSplit[] MaterialSplits;
 
         public readonly Skin Skinning;
@@ -85,7 +87,18 @@ namespace SanAndreasUnity.Importing.RenderWareStream
             var reader = new BinaryReader(stream);
 
             Flags = (GeometryFlag)reader.ReadUInt16();
-            var uvCount = reader.ReadByte(); // uv count
+            int uvCount = reader.ReadByte(); // uv count
+            if (uvCount == 0)
+            {
+                if ((Flags & GeometryFlag.TexCoords2) != 0)
+                {
+                    uvCount = 2;
+                }
+                else if ((Flags & GeometryFlag.TexCoords) != 0)
+                {
+                    uvCount = 1;
+                }
+            }
             reader.ReadByte(); // native flags
             FaceCount = reader.ReadUInt32();
             VertexCount = reader.ReadUInt32();
@@ -107,7 +120,7 @@ namespace SanAndreasUnity.Importing.RenderWareStream
                 }
             }
 
-            if ((Flags & (GeometryFlag.TexCoords | GeometryFlag.TexCoords2)) != 0)
+            if (uvCount > 0)
             {
                 TexCoords = new UnityEngine.Vector2[uvCount][];
                 for (var j = 0; j < uvCount; ++j)
@@ -136,7 +149,7 @@ namespace SanAndreasUnity.Importing.RenderWareStream
                 throw new Exception("Well there you go");
             }
 
-            if ((Flags & GeometryFlag.VertexTranslation) != 0)
+            if (HasPosition != 0)
             {
                 Vertices = new UnityEngine.Vector3[VertexCount];
                 for (var i = 0; i < VertexCount; ++i)
@@ -145,7 +158,7 @@ namespace SanAndreasUnity.Importing.RenderWareStream
                 }
             }
 
-            if ((Flags & GeometryFlag.Normals) != 0)
+            if (HasNormals != 0)
             {
                 Normals = new UnityEngine.Vector3[VertexCount];
                 for (var i = 0; i < VertexCount; ++i)
@@ -158,10 +171,52 @@ namespace SanAndreasUnity.Importing.RenderWareStream
 
             var extensions = ReadSection<Extension>();
 
-            MaterialSplits = extensions.FirstOrDefault<MaterialSplitList>().MaterialSplits;
+            var materialSplitList = extensions.FirstOrDefault<MaterialSplitList>();
+            if (materialSplitList != null)
+            {
+                IsTriangleStrip = materialSplitList.TriangleStrip;
+                MaterialSplits = materialSplitList.MaterialSplits;
+            }
+            else
+            {
+                IsTriangleStrip = false;
+                MaterialSplits = BuildMaterialSplitsFromFaces(Faces);
+            }
             Skinning = extensions.FirstOrDefault<Skin>();
             TwoDEffect = extensions.FirstOrDefault<TwoDEffect>();
             ExtraVertColor = extensions.FirstOrDefault<ExtraVertColor>();
+        }
+
+        private static MaterialSplit[] BuildMaterialSplitsFromFaces(FaceInfo[] faces)
+        {
+            if (faces == null || faces.Length == 0)
+            {
+                return Array.Empty<MaterialSplit>();
+            }
+
+            var indicesByMaterial = new Dictionary<UInt32, List<int>>();
+            foreach (var face in faces)
+            {
+                var materialIndex = (UInt32)face.Flags;
+                if (!indicesByMaterial.TryGetValue(materialIndex, out var indices))
+                {
+                    indices = new List<int>();
+                    indicesByMaterial.Add(materialIndex, indices);
+                }
+
+                indices.Add(face.Vertex0);
+                indices.Add(face.Vertex1);
+                indices.Add(face.Vertex2);
+            }
+
+            var splits = new MaterialSplit[indicesByMaterial.Count];
+            var splitIndex = 0;
+            foreach (var kvp in indicesByMaterial)
+            {
+                splits[splitIndex++] = new MaterialSplit(kvp.Key, kvp.Value.ToArray());
+            }
+
+            return splits;
         }
     }
 }

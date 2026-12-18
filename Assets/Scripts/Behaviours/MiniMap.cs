@@ -127,9 +127,15 @@ namespace SanAndreasUnity.Behaviours
 
                 Texture2D tex = texDict.GetDiffuse(name, textureLoadParams).Texture;
 
+                bool sameSize = tex.width == texSize && tex.height == texSize;
                 for (int ii = 0; ii < texSize; ++ii)
                     for (int jj = 0; jj < texSize; ++jj)
-                        MapTexture.SetPixel(x + ii, texSize - (y + jj) - 1, tex.GetPixel(ii, jj));
+                    {
+                        Color pixel = sameSize
+                            ? tex.GetPixel(ii, jj)
+                            : tex.GetPixelBilinear((ii + 0.5f) / texSize, (jj + 0.5f) / texSize);
+                        MapTexture.SetPixel(x + ii, texSize - (y + jj) - 1, pixel);
+                    }
 
                 // unload the texture (don't destroy it, because it can be a dummy texture)
 

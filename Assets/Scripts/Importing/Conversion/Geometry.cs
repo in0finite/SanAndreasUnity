@@ -65,6 +65,11 @@ namespace SanAndreasUnity.Importing.Conversion
 
         private static int[] FromTriangleStrip(IList<int> indices)
         {
+            if (indices == null || indices.Count < 3)
+            {
+                return Array.Empty<int>();
+            }
+
             var dst = new List<int>((indices.Count - 2) * 3);
 
             for (var i = 0; i < indices.Count - 2; ++i)
@@ -295,6 +300,10 @@ namespace SanAndreasUnity.Importing.Conversion
             var mesh = new Mesh();
 
             var meshVertices = src.Vertices;
+            if (meshVertices != null && meshVertices.Length > ushort.MaxValue)
+            {
+                mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            }
             mesh.vertices = meshVertices;
 
             if (src.Normals != null)
@@ -326,7 +335,7 @@ namespace SanAndreasUnity.Importing.Conversion
 
             mesh.subMeshCount = src.MaterialSplits.Length;
 
-            var isTriangleStrip = (src.Flags & GeometryFlag.TriangleStrips) == GeometryFlag.TriangleStrips;
+            var isTriangleStrip = src.IsTriangleStrip;
 
             var subMesh = 0;
             foreach (var split in src.MaterialSplits)
@@ -334,6 +343,13 @@ namespace SanAndreasUnity.Importing.Conversion
                 var indices = isTriangleStrip
                     ? FromTriangleStrip(split.FaceIndices)
                     : split.FaceIndices;
+                if (!isTriangleStrip && indices.Length % 3 != 0)
+                {
+                    var validLength = (indices.Length / 3) * 3;
+                    var truncated = new int[validLength];
+                    Array.Copy(indices, truncated, validLength);
+                    indices = truncated;
+                }
                 mesh.SetIndices(indices, MeshTopology.Triangles, subMesh++);
             }
 

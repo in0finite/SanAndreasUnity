@@ -23,6 +23,7 @@ namespace SanAndreasUnity.Importing.RenderWareStream
         public readonly byte RasterType;
         public readonly Int32 ImageDataSize;
 
+        public readonly byte[] Palette;
         public readonly byte[] ImageData;
         public readonly byte[] ImageLevelData;
 
@@ -53,6 +54,10 @@ namespace SanAndreasUnity.Importing.RenderWareStream
                         Compression = CompressionMode.DXT3;
                         break;
 
+                    case "DXT5":
+                        Compression = CompressionMode.DXT5;
+                        break;
+
                     default:
                         Compression = CompressionMode.None;
                         break;
@@ -60,7 +65,7 @@ namespace SanAndreasUnity.Importing.RenderWareStream
             }
             else
             {
-                Alpha = reader.ReadUInt32() == 0x1;
+                Alpha = reader.ReadUInt32() != 0;
             }
 
             Width = reader.ReadUInt16();
@@ -81,6 +86,18 @@ namespace SanAndreasUnity.Importing.RenderWareStream
             else
             {
                 Compression = (CompressionMode)reader.ReadByte();
+            }
+
+            if (Compression == CompressionMode.None)
+            {
+                if ((Format & RasterFormat.ExtPal8) != 0)
+                {
+                    Palette = reader.ReadBytes(256 * 4);
+                }
+                else if ((Format & RasterFormat.ExtPal4) != 0)
+                {
+                    Palette = reader.ReadBytes(16 * 4);
+                }
             }
 
             ImageDataSize = reader.ReadInt32();
